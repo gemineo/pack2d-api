@@ -1,0 +1,361 @@
+openapi: 3.1.0
+info:
+  title: pack2d API
+  description: |
+    HTTP API for the pack2d library — compress, encode, decode, and generate barcodes
+    from arbitrary data payloads.
+  version: 0.1.0
+  contact:
+    name: pack2d
+  license:
+    name: MIT
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+security:
+  - ApiKeyAuth: []
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+
+  schemas:
+    Stats:
+      type: object
+      properties:
+        input_bytes:
+          type: integer
+          description: Size of the raw input in bytes
+        compressed_bytes:
+          type: integer
+          description: Size after compression in bytes
+        encoded_bytes:
+          type: integer
+          description: Size of the final encoded string in bytes
+        compression_ratio:
+          type: number
+          format: double
+          description: Ratio of compressed to input size (lower is better)
+
+    EncodeRequest:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: string
+          description: Raw data to encode (treated as UTF-8 text)
+        input_type:
+          type: string
+          enum: [raw, json, xml, cbor]
+          default: raw
+          description: Hint for the serialization layer
+        compression:
+          type: string
+          enum: [zlib, zstd, brotli]
+          description: Compression algorithm (defaults to server config)
+        compression_level:
+          type: integer
+          description: Algorithm-specific compression level
+        encoding:
+          type: string
+          description: Output encoding (e.g. base45, base64)
+        dictionary_id:
+          type: integer
+          format: uint16
+          description: ID of a pre-shared dictionary to use
+
+    EncodeResponse:
+      type: object
+      properties:
+        encoded:
+          type: string
+          description: The encoded payload string
+        stats:
+          $ref: '#/components/schemas/Stats'
+
+    DecodeRequest:
+      type: object
+      required:
+        - encoded
+      properties:
+        encoded:
+          type: string
+          description: Encoded payload string produced by /encode
+
+    DecodeResponse:
+      type: object
+      properties:
+        data:
+          type: string
+          description: Decoded data as UTF-8 text (present when data is valid UTF-8)
+        data_base64:
+          type: string
+          description: Decoded data as Base64 (present when data is binary)
+        encoding:
+          type: string
+          description: Set to "base64" when data_base64 is used
+        stats:
+          $ref: '#/components/schemas/Stats'
+
+    BarcodeRequest:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: string
+          description: Data to encode into the barcode
+        input_type:
+          type: string
+          enum: [raw, json, xml, cbor]
+          default: raw
+        compression:
+          type: string
+          enum: [zlib, zstd, brotli]
+        compression_level:
+          type: integer
+        barcode_type:
+          type: string
+          enum: [qrcode, datamatrix]
+          default: qrcode
+        image_format:
+          type: string
+          enum: [png, svg]
+          default: png
+        size:
+          type: integer
+          description: Image size in pixels
+        error_correction:
+          type: string
+          enum: [L, M, Q, H]
+          description: Error correction level (QR codes)
+        quiet_zone:
+          type: integer
+          description: Quiet zone border size in modules
+        dictionary_id:
+          type: integer
+          format: uint16
+
+    InspectRequest:
+      type: object
+      required:
+        - encoded
+      properties:
+        encoded:
+          type: string
+
+    InspectResponse:
+      type: object
+      properties:
+        header:
+          type: string
+        compression:
+          type: string
+        serialization:
+          type: string
+        has_dictionary:
+          type: boolean
+        dictionary_id:
+          type: integer
+          format: uint16
+        version:
+          type: integer
+          format: uint8
+        data_preview:
+          type: string
+        compatible_barcodes:
+          type: array
+          items:
+            type: string
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              description: Optional additional error context
+
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe
+      security: []
+      responses:
+        '200':
+          description: Service is alive
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+
+  /readyz:
+    get:
+      summary: Readiness probe
+      security: []
+      responses:
+        '200':
+          description: Service is ready
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+
+  /api/v1/encode:
+    post:
+      summary: Encode data
+      description: Compress and encode a data payload. Returns a compact string suitable for QR codes or storage.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EncodeRequest'
+      responses:
+        '200':
+          description: Successfully encoded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EncodeResponse'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Payload too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Unsupported algorithm
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/decode:
+    post:
+      summary: Decode data
+      description: Decode a payload previously produced by /encode.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecodeRequest'
+      responses:
+        '200':
+          description: Successfully decoded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecodeResponse'
+        '400':
+          description: Invalid or corrupt payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Dictionary not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/barcode:
+    post:
+      summary: Generate barcode
+      description: Compress, encode, and render a barcode image (PNG or SVG).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BarcodeRequest'
+      responses:
+        '200':
+          description: Barcode image
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/svg+xml:
+              schema:
+                type: string
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/inspect:
+    post:
+      summary: Inspect encoded payload
+      description: Parse and return metadata about an encoded payload without decoding the data.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InspectRequest'
+      responses:
+        '200':
+          description: Inspection result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InspectResponse'
+        '400':
+          description: Invalid or corrupt header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'

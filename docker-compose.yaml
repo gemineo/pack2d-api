@@ -1,0 +1,18 @@
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: pack2d-api/Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      PACK2D_AUTH_ENABLED: "false"
+      PACK2D_LOGGING_FORMAT: "text"
+      PACK2D_LOGGING_LEVEL: "debug"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/pack2d-api", "-healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
